@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Zagrebačke fontane</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#f5f1ea; --surface:#ffffff; --ink:#1c1a16; --muted:#8c8474;
+    --line:#e6dfd3; --line-strong:#d8cfbf;
+    --water:#2f6f8f;         /* signature: fountain water blue */
+    --water-soft:#e3eef3;
+    --confirm:#3f7d54; --reject:#b1553f; --pending:#a89c88; --dry:#c58a2e;
+    --sheet-shadow:0 -8px 30px rgba(28,26,22,.14);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);
+    font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:15px;-webkit-text-size-adjust:100%}
+  .mono{font-family:"IBM Plex Mono",monospace}
+  button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+
+  /* ---------- top bar ---------- */
+  .topbar{position:fixed;top:0;left:0;right:0;z-index:1200;background:var(--paper);
+    border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 10px) 14px 8px}
+  .toprow{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  .brand h1{font-family:"IBM Plex Serif",serif;font-weight:600;font-size:22px;line-height:1;margin:0}
+  .brand .eyebrow{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.18em;
+    color:var(--muted);text-transform:uppercase;margin-top:6px}
+  .brand .eyebrow b{color:var(--water);font-weight:500}
+  .stats{display:flex;gap:14px;text-align:right}
+  .stat{background:none;padding:0;line-height:1}
+  .stat .num{font-family:"IBM Plex Serif",serif;font-size:26px;font-weight:500}
+  .stat .lab{font-family:"IBM Plex Mono",monospace;font-size:9px;letter-spacing:.14em;
+    color:var(--muted);text-transform:uppercase;margin-top:3px}
+  .stat.active .num{color:var(--water)}
+  .stat.active .lab{color:var(--water)}
+  .stat[data-k=confirmed].active .num,.stat[data-k=confirmed].active .lab{color:var(--confirm)}
+  .stat[data-k=rejected].active .num,.stat[data-k=rejected].active .lab{color:var(--reject)}
+
+  .chips{display:flex;gap:7px;overflow-x:auto;margin-top:10px;padding-bottom:2px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{white-space:nowrap;font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.02em;
+    padding:6px 11px;border-radius:100px;background:#ece5da;color:#6c6454;display:flex;gap:6px;align-items:center}
+  .chip b{font-weight:500;color:#a79d8b}
+  .chip.on{background:var(--ink);color:#fff}
+  .chip.on b{color:#c9c2b4}
+
+  /* ---------- map ---------- */
+  #map{position:fixed;left:0;right:0;top:0;bottom:0;background:var(--paper)}
+  .leaflet-container{font-family:inherit}
+  .mk{display:block;width:16px;height:16px;border-radius:50%;border:2px solid #fff;
+    box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .12s}
+  .mk-pending{background:var(--pending)}
+  .mk-confirmed{background:var(--confirm)}
+  .mk-rejected{background:var(--reject);opacity:.5}
+  .mk-named{width:18px;height:18px;box-shadow:0 0 0 2px rgba(28,26,22,.25),0 1px 3px rgba(0,0,0,.35)}
+  .mk-dry{border-color:var(--dry);border-width:3px}
+  .mk-grouped::after{content:"";position:absolute}
+  .mk-sel{transform:scale(1.5);box-shadow:0 0 0 4px rgba(47,111,143,.35),0 1px 4px rgba(0,0,0,.4);z-index:9999}
+  /* clusters — white circle with dark ring, matching the stube tracker */
+  .marker-cluster,.marker-cluster div{background:transparent}
+  .marker-cluster{background-clip:padding-box}
+  .cluster-icon{width:100%;height:100%;background:var(--surface);border:1.5px solid var(--ink);
+    border-radius:50%;display:flex;align-items:center;justify-content:center;
+    font-family:"IBM Plex Mono",monospace;font-size:11px;font-weight:500;color:var(--ink);
+    box-shadow:0 2px 10px rgba(28,26,22,.2)}
+  .cluster-icon.large{font-size:12px}
+  .locpulse{width:14px;height:14px;border-radius:50%;background:var(--water);
+    border:2px solid #fff;box-shadow:0 0 0 6px rgba(47,111,143,.2)}
+
+  /* ---------- floating buttons ---------- */
+  .fabs{position:fixed;right:14px;z-index:1100;display:flex;flex-direction:column;gap:10px;
+    bottom:calc(env(safe-area-inset-bottom) + 78px)}
+  .fab{width:48px;height:48px;border-radius:50%;background:var(--surface);
+    box-shadow:0 2px 10px rgba(28,26,22,.2);display:flex;align-items:center;justify-content:center;
+    border:1px solid var(--line)}
+  .fab svg{width:22px;height:22px;stroke:var(--ink);stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .fab.primary{background:var(--ink)} .fab.primary svg{stroke:#fff}
+  .fab.arm{background:var(--water)} .fab.arm svg{stroke:#fff}
+
+  /* ---------- bottom sheet ---------- */
+  .sheet{position:fixed;left:0;right:0;bottom:0;z-index:1150;background:var(--surface);
+    border-top-left-radius:16px;border-top-right-radius:16px;box-shadow:var(--sheet-shadow);
+    transform:translateY(calc(100% - 56px));transition:transform .28s cubic-bezier(.4,0,.2,1);
+    max-height:82vh;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+  .sheet.list,.sheet.detail{transform:translateY(0)}
+  .grip{padding:10px 0 4px;display:flex;justify-content:center;flex-shrink:0}
+  .grip::before{content:"";width:38px;height:4px;border-radius:2px;background:var(--line-strong)}
+  .sheet-head{display:flex;align-items:center;gap:10px;padding:0 16px 10px;flex-shrink:0;
+    border-bottom:1px solid var(--line)}
+  .sheet-head .ttl{font-family:"IBM Plex Serif",serif;font-size:17px;font-weight:600;flex:1}
+  .sheet-head .sub{font-family:"IBM Plex Mono",monospace;font-size:10px;color:var(--muted);
+    letter-spacing:.1em;text-transform:uppercase}
+  .iconbtn{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+    background:#f1ebe1}
+  .iconbtn svg{width:18px;height:18px;stroke:var(--ink);stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .sheet-body{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 0 16px}
+
+  /* list rows */
+  .row{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid #f1ece3}
+  .row:active{background:#faf7f1}
+  .dot{width:11px;height:11px;border-radius:50%;flex-shrink:0}
+  .dot.pending{background:var(--pending)}.dot.confirmed{background:var(--confirm)}
+  .dot.rejected{background:var(--reject);opacity:.6}
+  .row .nm{flex:1;min-width:0}
+  .row .nm .t{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .nm .t.un{font-style:italic;color:var(--muted);font-weight:400}
+  .row .nm .m{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:var(--muted);
+    margin-top:2px;display:flex;gap:9px;letter-spacing:.02em}
+  .row .m .tag{color:var(--water)}
+  .row .m .drytag{color:var(--dry)}
+  .row .dist{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--muted);flex-shrink:0}
+
+  /* detail */
+  .d-pad{padding:14px 16px}
+  .d-coords{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--muted);
+    display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .d-name-un{margin-bottom:14px}
+  .fieldlab{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.14em;
+    text-transform:uppercase;color:var(--muted);margin:16px 0 7px}
+  input[type=text],textarea{width:100%;font-family:inherit;font-size:15px;color:var(--ink);
+    background:#f7f3ec;border:1px solid var(--line);border-radius:10px;padding:11px 12px;outline:none}
+  input[type=text]:focus,textarea:focus{border-color:var(--water);background:#fff}
+  textarea{resize:none;min-height:64px}
+  .seg{display:flex;gap:6px}
+  .seg button{flex:1;padding:11px 6px;border-radius:10px;background:#f1ebe1;font-size:13px;font-weight:500;
+    border:1px solid transparent;transition:.12s}
+  .seg button .ic{display:block;font-size:15px;margin-bottom:2px}
+  .seg button.sel-confirm{background:var(--confirm);color:#fff}
+  .seg button.sel-reject{background:var(--reject);color:#fff}
+  .seg button.sel-pending{background:var(--pending);color:#fff}
+  .seg button.sel-working{background:var(--water);color:#fff}
+  .seg button.sel-dry{background:var(--dry);color:#fff}
+  .seg button.sel-unknown{background:#6c6454;color:#fff}
+  .groupbox{margin-top:16px;background:var(--water-soft);border:1px solid #cfe0e7;border-radius:12px;padding:13px}
+  .groupbox .gt{font-weight:600;font-size:14px;margin-bottom:3px}
+  .groupbox .gm{font-family:"IBM Plex Mono",monospace;font-size:11px;color:#5a7f90}
+  .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:12px;
+    border-radius:11px;font-weight:600;font-size:14px}
+  .btn-water{background:var(--water);color:#fff}
+  .btn-ghost{background:#f1ebe1;color:var(--ink)}
+  .btn-line{background:none;border:1px solid var(--line-strong);color:#6c6454}
+  .btn svg{width:17px;height:17px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .btn+.btn{margin-top:9px}
+  .del{color:var(--reject);font-size:13px;text-align:center;width:100%;padding:12px;margin-top:6px}
+
+  /* menu / export */
+  .menu-list button{display:flex;align-items:center;gap:13px;width:100%;padding:14px 16px;
+    border-bottom:1px solid #f1ece3;font-size:15px;text-align:left}
+  .menu-list button svg{width:19px;height:19px;stroke:var(--ink);stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .menu-list .sub{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--muted);margin-top:2px}
+
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 90px);
+    background:var(--ink);color:#fff;padding:11px 16px;border-radius:11px;font-size:13px;z-index:2000;
+    box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:82vw;text-align:center;opacity:0;pointer-events:none;
+    transition:opacity .2s,transform .2s}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(-4px)}
+  .empty{text-align:center;color:var(--muted);padding:42px 24px;font-size:14px}
+  .hidefile{display:none}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="toprow">
+    <div class="brand">
+      <h1>Zagrebačke fontane</h1>
+      <div class="eyebrow">personal tracker · <b>vodoskoci</b></div>
+    </div>
+    <div class="stats" id="stats">
+      <button class="stat" data-k="pending"><div class="num" id="n-pending">0</div><div class="lab">pending</div></button>
+      <button class="stat" data-k="confirmed"><div class="num" id="n-confirmed">0</div><div class="lab">confirmed</div></button>
+      <button class="stat" data-k="rejected"><div class="num" id="n-rejected">0</div><div class="lab">rejected</div></button>
+    </div>
+  </div>
+  <div class="chips" id="chips"></div>
+</div>
+
+<div id="map"></div>
+
+<div class="fabs">
+  <button class="fab" id="btn-menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <button class="fab" id="btn-add" aria-label="Add fountain"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="fab primary" id="btn-loc" aria-label="Locate me"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+</div>
+
+<div class="sheet" id="sheet">
+  <div class="grip" id="grip"></div>
+  <div id="sheet-content"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+<input type="file" id="importfile" class="hidefile" accept=".json,application/json">
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script>
+/* ============================ baked data ============================ */
+const FOUNTAINS = [{"id":"way/330207487","t":"way","lat":45.798237,"lon":15.905723,"name":"101. brigada","tags":{"natural":"water","historic":"memorial"}},{"id":"way/1150805694","t":"way","lat":45.814674,"lon":15.978645,"name":"Bolléova česma","tags":{"natural":"water"}},{"id":"node/3308507315","t":"node","lat":45.814732,"lon":15.967556,"name":"Elegija","tags":{"tourism":"artwork","artwork_type":"statue"}},{"id":"way/587744876","t":"way","lat":45.809977,"lon":15.978644,"name":"Fontane ''Blizanci''","tags":{"natural":"water","start_date":"1894"}},{"id":"way/587744877","t":"way","lat":45.810854,"lon":15.977907,"name":"Gljiva","tags":{"natural":"water","start_date":"1893"}},{"id":"way/587991093","t":"way","lat":45.806361,"lon":15.952432,"name":"Kupačica","tags":{"natural":"water"}},{"id":"way/587745585","t":"way","lat":45.81298,"lon":15.977979,"name":"Manduševac","tags":{"natural":"water","wikidata":"Q12636159","wikipedia":"hr:Manduševac"}},{"id":"node/2781450217","t":"node","lat":45.8003,"lon":15.987557,"name":"Tratinčica za Tita","tags":{"tourism":"artwork","artwork_type":"sculpture","start_date":"1982"}},{"id":"node/5624160959","t":"node","lat":45.814627,"lon":15.971731,"name":"Vodomet","tags":{}},{"id":"node/13278402616","t":"node","lat":45.779596,"lon":15.995998,"name":"Zdenac s tučkom","tags":{}},{"id":"node/1549688783","t":"node","lat":45.810036,"lon":15.970008,"name":"Zdenac života","tags":{"tourism":"artwork","artwork_type":"statue","wikidata":"Q12751961","wikipedia":"hr:Zdenac života","start_date":"1905"}},{"id":"node/6329858188","t":"node","lat":45.801628,"lon":15.94802,"name":"Zodijak","tags":{}},{"id":"way/1072791195","t":"way","lat":45.772897,"lon":15.954955,"name":null,"tags":{"natural":"water"}},{"id":"node/9281472363","t":"node","lat":45.777026,"lon":15.979276,"name":null,"tags":{}},{"id":"way/544881302","t":"way","lat":45.778941,"lon":15.996243,"name":null,"tags":{"natural":"water"}},{"id":"node/559911076","t":"node","lat":45.7866,"lon":15.928351,"name":null,"tags":{}},{"id":"way/573462883","t":"way","lat":45.79195,"lon":16.010156,"name":null,"tags":{}},{"id":"way/573466370","t":"way","lat":45.791958,"lon":16.010437,"name":null,"tags":{}},{"id":"way/573466368","t":"way","lat":45.791971,"lon":16.010854,"name":null,"tags":{}},{"id":"way/544881305","t":"way","lat":45.794801,"lon":15.918493,"name":null,"tags":{}},{"id":"way/544881304","t":"way","lat":45.794907,"lon":15.918513,"name":null,"tags":{}},{"id":"way/851430736","t":"way","lat":45.796139,"lon":15.979257,"name":null,"tags":{"natural":"water"}},{"id":"way/851430738","t":"way","lat":45.796174,"lon":15.979255,"name":null,"tags":{"natural":"water"}},{"id":"way/851430737","t":"way","lat":45.79623,"lon":15.979253,"name":null,"tags":{"natural":"water"}},{"id":"way/587750378","t":"way","lat":45.796252,"lon":15.97925,"name":null,"tags":{"natural":"water"}},{"id":"way/851426141","t":"way","lat":45.796786,"lon":15.979225,"name":null,"tags":{"natural":"water"}},{"id":"way/851426140","t":"way","lat":45.796826,"lon":15.979222,"name":null,"tags":{"natural":"water"}},{"id":"way/587750374","t":"way","lat":45.796881,"lon":15.97922,"name":null,"tags":{"natural":"water"}},{"id":"way/851426142","t":"way","lat":45.796905,"lon":15.97922,"name":null,"tags":{"natural":"water"}},{"id":"way/851426138","t":"way","lat":45.797042,"lon":15.979117,"name":null,"tags":{"natural":"water"}},{"id":"way/851426137","t":"way","lat":45.797077,"lon":15.979116,"name":null,"tags":{"natural":"water"}},{"id":"way/587750375","t":"way","lat":45.797133,"lon":15.979114,"name":null,"tags":{"natural":"water"}},{"id":"way/851426139","t":"way","lat":45.797157,"lon":15.979112,"name":null,"tags":{"natural":"water"}},{"id":"way/587750377","t":"way","lat":45.797708,"lon":15.9792,"name":null,"tags":{"natural":"water"}},{"id":"node/12744674328","t":"node","lat":45.797871,"lon":15.907854,"name":null,"tags":{}},{"id":"way/587750376","t":"way","lat":45.79796,"lon":15.979092,"name":null,"tags":{"natural":"water"}},{"id":"node/11164950762","t":"node","lat":45.798279,"lon":15.863126,"name":null,"tags":{}},{"id":"node/11164950763","t":"node","lat":45.798483,"lon":15.863354,"name":null,"tags":{}},{"id":"node/11164950764","t":"node","lat":45.798623,"lon":15.863421,"name":null,"tags":{}},{"id":"node/6298914641","t":"node","lat":45.79971,"lon":15.953444,"name":null,"tags":{}},{"id":"way/882683662","t":"way","lat":45.800753,"lon":15.978974,"name":null,"tags":{"natural":"water"}},{"id":"way/221248866","t":"way","lat":45.80168,"lon":15.979844,"name":null,"tags":{"natural":"water"}},{"id":"way/320298193","t":"way","lat":45.802166,"lon":16.002233,"name":null,"tags":{}},{"id":"way/944151640","t":"way","lat":45.803147,"lon":16.001083,"name":null,"tags":{"natural":"water"}},{"id":"way/821593076","t":"way","lat":45.803162,"lon":15.963801,"name":null,"tags":{"natural":"water"}},{"id":"way/944151641","t":"way","lat":45.803527,"lon":15.999846,"name":null,"tags":{"natural":"water"}},{"id":"way/1167201083","t":"way","lat":45.803744,"lon":15.999555,"name":null,"tags":{"natural":"water"}},{"id":"node/4709141004","t":"node","lat":45.804407,"lon":16.020637,"name":null,"tags":{}},{"id":"way/587990333","t":"way","lat":45.804963,"lon":15.970497,"name":null,"tags":{"natural":"water"}},{"id":"way/588168209","t":"way","lat":45.805279,"lon":15.977174,"name":null,"tags":{"natural":"water"}},{"id":"node/6374193858","t":"node","lat":45.805883,"lon":15.993466,"name":null,"tags":{}},{"id":"way/588168208","t":"way","lat":45.806348,"lon":15.978677,"name":null,"tags":{"natural":"water"}},{"id":"node/12436994909","t":"node","lat":45.806652,"lon":15.944681,"name":null,"tags":{}},{"id":"way/587744130","t":"way","lat":45.807129,"lon":15.974486,"name":null,"tags":{"natural":"water"}},{"id":"way/769951253","t":"way","lat":45.808417,"lon":15.961134,"name":null,"tags":{"natural":"water"}},{"id":"way/485902026","t":"way","lat":45.809015,"lon":15.960604,"name":null,"tags":{"natural":"water"}},{"id":"way/587744875","t":"way","lat":45.809916,"lon":15.978076,"name":null,"tags":{"natural":"water","start_date":"1894"}},{"id":"way/587748700","t":"way","lat":45.810217,"lon":15.986743,"name":null,"tags":{"natural":"water"}},{"id":"node/6253856565","t":"node","lat":45.810653,"lon":15.993856,"name":null,"tags":{}},{"id":"node/4764197003","t":"node","lat":45.811398,"lon":15.986552,"name":null,"tags":{}},{"id":"way/157100360","t":"way","lat":45.811797,"lon":15.9838,"name":null,"tags":{"natural":"water"}},{"id":"way/587748002","t":"way","lat":45.812015,"lon":15.984096,"name":null,"tags":{"natural":"water"}},{"id":"way/587749600","t":"way","lat":45.812195,"lon":15.996589,"name":null,"tags":{"natural":"water"}},{"id":"way/1241941746","t":"way","lat":45.812623,"lon":15.984865,"name":null,"tags":{"natural":"water"}},{"id":"way/871992146","t":"way","lat":45.813589,"lon":15.964344,"name":null,"tags":{"natural":"water"}},{"id":"node/8007627937","t":"node","lat":45.81386,"lon":15.973818,"name":null,"tags":{}},{"id":"node/6292185995","t":"node","lat":45.81414,"lon":15.991297,"name":null,"tags":{}},{"id":"way/588230514","t":"way","lat":45.815219,"lon":15.974309,"name":null,"tags":{"natural":"water","start_date":"1910"}},{"id":"way/1071699015","t":"way","lat":45.815649,"lon":15.897321,"name":null,"tags":{"natural":"water"}},{"id":"way/1110889710","t":"way","lat":45.816156,"lon":15.969637,"name":null,"tags":{}},{"id":"way/588226290","t":"way","lat":45.816286,"lon":15.980648,"name":null,"tags":{"natural":"water"}},{"id":"way/854303499","t":"way","lat":45.825378,"lon":15.893618,"name":null,"tags":{}},{"id":"way/1161448504","t":"way","lat":45.852741,"lon":15.950171,"name":null,"tags":{"natural":"water"}},{"id":"node/8412745304","t":"node","lat":45.902274,"lon":16.154651,"name":null,"tags":{}}];
+
+/* ============================ state ============================ */
+const LS_KEY = "zg_fontane_state_v1";
+let ST = loadState();
+function loadState(){
+  try{ const s=JSON.parse(localStorage.getItem(LS_KEY)); if(s&&s.version===1) return s; }catch(e){}
+  return { version:1, entries:{}, custom:[] };
+}
+function saveState(){ localStorage.setItem(LS_KEY, JSON.stringify(ST)); }
+
+/* every fountain (baked + custom) resolved to a live object */
+function allFountains(){
+  const base = FOUNTAINS.map(f=>{
+    const e = ST.entries[f.id] || {};
+    return { id:f.id, osm:f.t, lat:f.lat, lon:f.lon, osmName:f.name, tags:f.tags||{},
+      custom:false,
+      status:e.status||"pending", water:e.water||"unknown",
+      userName:e.userName||null, notes:e.notes||"", groupId:e.groupId||null };
+  });
+  const cust = ST.custom.map(c=>({ id:c.id, osm:null, lat:c.lat, lon:c.lon, osmName:null, tags:{},
+      custom:true, status:c.status||"pending", water:c.water||"unknown",
+      userName:c.name||null, notes:c.notes||"", groupId:c.groupId||null }));
+  return base.concat(cust);
+}
+function getF(id){ return allFountains().find(f=>f.id===id); }
+function displayName(f){ return f.userName || f.osmName || null; }
+
+/* write helpers */
+function patchEntry(id,patch){
+  const f=getF(id);
+  if(f && f.custom){
+    const c=ST.custom.find(x=>x.id===id);
+    if("status"in patch)c.status=patch.status;
+    if("water"in patch)c.water=patch.water;
+    if("notes"in patch)c.notes=patch.notes;
+    if("userName"in patch)c.name=patch.userName;
+    if("groupId"in patch)c.groupId=patch.groupId;
+  } else {
+    const e = ST.entries[id] || (ST.entries[id]={});
+    Object.assign(e,patch);
+  }
+  saveState();
+}
+
+/* ============================ map ============================ */
+const ZG=[45.813,15.977];
+const map=L.map("map",{zoomControl:false,attributionControl:true}).setView(ZG,13);
+L.control.attribution({prefix:false}).addTo(map);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
+  maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+
+const cluster=L.markerClusterGroup({
+  maxClusterRadius:38, spiderfyOnMaxZoom:true, showCoverageOnHover:false,
+  disableClusteringAtZoom:18,
+  iconCreateFunction:(c)=>{
+    const n=c.getChildCount();
+    const size=n<10?30:n<50?36:42;
+    const sizeClass=n>=50?" large":"";
+    return L.divIcon({html:`<div class="cluster-icon${sizeClass}">${n}</div>`,
+      className:"",iconSize:[size,size]});
+  }});
+map.addLayer(cluster);
+let markers={}; // id -> marker
+let selectedId=null;
+let userPos=null, userMarker=null;
+
+function markerIcon(f,sel){
+  let cls="mk mk-"+f.status;
+  if(displayName(f)) cls+=" mk-named";
+  if(f.water==="dry") cls+=" mk-dry";
+  if(sel) cls+=" mk-sel";
+  return L.divIcon({className:"",html:`<span class="${cls}"></span>`,
+    iconSize:[16,16],iconAnchor:[8,8]});
+}
+
+function rebuildMarkers(){
+  cluster.clearLayers(); markers={};
+  const list=filtered();
+  list.forEach(f=>{
+    const m=L.marker([f.lat,f.lon],{icon:markerIcon(f,f.id===selectedId)});
+    m.on("click",()=>openDetail(f.id));
+    markers[f.id]=m; cluster.addLayer(m);
+  });
+}
+
+/* ============================ filters ============================ */
+const FILTERS=[
+  {k:"all",label:"all",test:()=>true},
+  {k:"pending",label:"pending",test:f=>f.status==="pending"},
+  {k:"confirmed",label:"confirmed",test:f=>f.status==="confirmed"},
+  {k:"rejected",label:"rejected",test:f=>f.status==="rejected"},
+  {k:"named",label:"named",test:f=>!!displayName(f)},
+  {k:"unnamed",label:"unnamed",test:f=>!displayName(f)},
+  {k:"dry",label:"dry",test:f=>f.water==="dry"},
+];
+let activeFilter="all";
+function filtered(){
+  const t=FILTERS.find(x=>x.k===activeFilter).test;
+  return allFountains().filter(t);
+}
+function renderChips(){
+  const all=allFountains();
+  const c=document.getElementById("chips"); c.innerHTML="";
+  FILTERS.forEach(fl=>{
+    const n=all.filter(fl.test).length;
+    const b=document.createElement("button");
+    b.className="chip"+(activeFilter===fl.k?" on":"");
+    b.innerHTML=`${fl.label} <b>${n}</b>`;
+    b.onclick=()=>{ activeFilter=fl.k; syncStatsActive(); renderChips(); rebuildMarkers();
+      if(sheetMode==="list") renderList(); };
+    c.appendChild(b);
+  });
+}
+
+/* ============================ stats ============================ */
+function renderStats(){
+  const a=allFountains();
+  document.getElementById("n-pending").textContent=a.filter(f=>f.status==="pending").length;
+  document.getElementById("n-confirmed").textContent=a.filter(f=>f.status==="confirmed").length;
+  document.getElementById("n-rejected").textContent=a.filter(f=>f.status==="rejected").length;
+}
+function syncStatsActive(){
+  document.querySelectorAll(".stat").forEach(s=>{
+    s.classList.toggle("active", s.dataset.k===activeFilter);
+  });
+}
+document.querySelectorAll(".stat").forEach(s=>{
+  s.onclick=()=>{ const k=s.dataset.k; activeFilter=(activeFilter===k?"all":k);
+    syncStatsActive(); renderChips(); rebuildMarkers(); if(sheetMode==="list") renderList(); };
+});
+
+/* ============================ geo ============================ */
+function hav(a,b){const R=6371000,r=Math.PI/180;
+  const dla=(b[0]-a[0])*r, dlo=(b[1]-a[1])*r;
+  const s=Math.sin(dla/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dlo/2)**2;
+  return 2*R*Math.asin(Math.sqrt(s));}
+function fmtDist(m){ if(m==null)return""; return m<1000?Math.round(m)+" m":(m/1000).toFixed(m<10000?1:0)+" km"; }
+function distTo(f){ return userPos?hav(userPos,[f.lat,f.lon]):null; }
+
+document.getElementById("btn-loc").onclick=()=>{
+  if(!navigator.geolocation){ toast("Location not available"); return; }
+  toast("Locating…");
+  navigator.geolocation.getCurrentPosition(p=>{
+    userPos=[p.coords.latitude,p.coords.longitude];
+    if(!userMarker){ userMarker=L.marker(userPos,{icon:L.divIcon({className:"",html:'<div class="locpulse"></div>',iconSize:[14,14],iconAnchor:[7,7]}),zIndexOffset:1000}).addTo(map); }
+    else userMarker.setLatLng(userPos);
+    map.setView(userPos,16);
+    if(sheetMode==="list") renderList();
+  },()=>toast("Couldn't get location"),{enableHighAccuracy:true,timeout:8000});
+};
+// passive watch to keep distances fresh
+if(navigator.geolocation){
+  navigator.geolocation.watchPosition(p=>{
+    userPos=[p.coords.latitude,p.coords.longitude];
+    if(userMarker) userMarker.setLatLng(userPos);
+  },()=>{},{enableHighAccuracy:true,maximumAge:15000});
+}
+
+/* ============================ grouping (chained sweep) ============================ */
+const SWEEP=25; // metres, transitive
+function newGroupId(){ return "grp_"+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+function chainFrom(startId){
+  const all=allFountains();
+  const byId={}; all.forEach(f=>byId[f.id]=f);
+  const start=byId[startId];
+  const picked=new Set([startId]); const frontier=[start];
+  while(frontier.length){
+    const cur=frontier.pop();
+    for(const f of all){
+      if(picked.has(f.id)||f.status==="rejected") continue;
+      if(hav([cur.lat,cur.lon],[f.lat,f.lon])<=SWEEP){ picked.add(f.id); frontier.push(f); }
+    }
+  }
+  return [...picked].map(id=>byId[id]);
+}
+
+/* ============================ sheet ============================ */
+const sheet=document.getElementById("sheet");
+const content=document.getElementById("sheet-content");
+let sheetMode="peek"; // peek | list | detail | menu
+function setSheet(mode){
+  sheetMode=mode;
+  sheet.classList.toggle("list", mode==="list"||mode==="menu");
+  sheet.classList.toggle("detail", mode==="detail");
+  if(mode==="peek") sheet.classList.remove("list","detail");
+}
+document.getElementById("grip").onclick=()=>{
+  if(sheetMode==="peek") { renderList(); setSheet("list"); }
+  else if(sheetMode==="list"||sheetMode==="menu"){ renderPeek(); setSheet("peek"); }
+  else { renderList(); setSheet("list"); }
+};
+
+function renderPeek(){
+  const n=filtered().length;
+  content.innerHTML=`<div class="sheet-head"><div class="ttl">Fountains</div>
+    <div class="sub">${n} shown · tap ▲</div></div>`;
+  selectedId=null; rebuildMarkers();
+}
+
+function renderList(){
+  let list=filtered();
+  if(userPos){ list.forEach(f=>f._d=distTo(f)); list.sort((a,b)=>a._d-b._d); }
+  const rows=list.map(f=>{
+    const nm=displayName(f);
+    const meta=[];
+    if(f.custom) meta.push('<span class="tag">custom</span>');
+    if(f.groupId) meta.push('<span class="tag">grouped</span>');
+    if(f.water==="dry") meta.push('<span class="drytag">dry</span>');
+    else if(f.water==="working") meta.push('<span>working</span>');
+    if(f.notes) meta.push('<span>note</span>');
+    const d=userPos?`<div class="dist">${fmtDist(distTo(f))}</div>`:"";
+    return `<div class="row" data-id="${esc(f.id)}">
+      <div class="dot ${f.status}"></div>
+      <div class="nm"><div class="t ${nm?'':'un'}">${nm?esc(nm):'Unnamed fountain'}</div>
+        ${meta.length?`<div class="m">${meta.join("")}</div>`:""}</div>${d}</div>`;
+  }).join("");
+  content.innerHTML=`<div class="sheet-head"><div class="ttl">Fountains</div>
+    <div class="sub">${list.length} · ${activeFilter}</div>
+    <button class="iconbtn" id="close-list"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
+    <div class="sheet-body">${rows||'<div class="empty">No fountains match this filter.</div>'}</div>`;
+  document.getElementById("close-list").onclick=()=>{ renderPeek(); setSheet("peek"); };
+  content.querySelectorAll(".row").forEach(r=>r.onclick=()=>openDetail(r.dataset.id));
+}
+
+function openDetail(id){
+  selectedId=id; setSheet("detail"); rebuildMarkers();
+  const f=getF(id); if(!f) return;
+  const m=markers[id]; if(m) map.panTo([f.lat,f.lon]);
+  const nm=displayName(f);
+  const grp=f.groupId?chainMembers(f.groupId):null;
+
+  let nameBlock;
+  if(nm){
+    nameBlock=`<div class="fieldlab">Name</div>
+      <input type="text" id="d-name" value="${esc(nm)}" placeholder="Fountain name">`;
+  } else {
+    nameBlock=`<div class="fieldlab">Name this fountain</div>
+      <input type="text" id="d-name" value="" placeholder="e.g. Fontana na Trgu Svačića">`;
+  }
+
+  const groupBlock = f.groupId
+    ? `<div class="groupbox">
+         <div class="gt">${esc(f.userName||nm||"Group")}</div>
+         <div class="gm">${grp.length} fountains in this group</div>
+         <button class="btn btn-line" id="d-ungroup" style="margin-top:10px">Ungroup</button>
+       </div>`
+    : `<button class="btn btn-ghost" id="d-group" style="margin-top:16px">
+         <svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/><path d="M9 11l6-3M9 13l6 3"/></svg>
+         Group nearby fountains</button>`;
+
+  content.innerHTML=`
+    <div class="sheet-head">
+      <div class="ttl">${nm?esc(nm):'Unnamed fountain'}</div>
+      <div class="sub">${f.custom?'custom':esc(f.id)}</div>
+      <button class="iconbtn" id="d-close"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="sheet-body">
+      <div class="d-pad">
+        <div class="d-coords">
+          <span>${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}</span>
+          ${userPos?`<span>${fmtDist(distTo(f))} away</span>`:""}
+          ${f.osmName&&f.userName?`<span>osm: ${esc(f.osmName)}</span>`:""}
+        </div>
+
+        ${nameBlock}
+
+        <div class="fieldlab">Status</div>
+        <div class="seg" id="seg-status">
+          <button data-v="confirmed" class="${f.status==='confirmed'?'sel-confirm':''}"><span class="ic">✓</span>Confirm</button>
+          <button data-v="pending" class="${f.status==='pending'?'sel-pending':''}"><span class="ic">◦</span>Pending</button>
+          <button data-v="rejected" class="${f.status==='rejected'?'sel-reject':''}"><span class="ic">✕</span>Reject</button>
+        </div>
+
+        <div class="fieldlab">Water</div>
+        <div class="seg" id="seg-water">
+          <button data-v="working" class="${f.water==='working'?'sel-working':''}"><span class="ic">≈</span>Working</button>
+          <button data-v="dry" class="${f.water==='dry'?'sel-dry':''}"><span class="ic">◠</span>Dry</button>
+          <button data-v="unknown" class="${f.water==='unknown'?'sel-unknown':''}"><span class="ic">?</span>Unknown</button>
+        </div>
+
+        ${groupBlock}
+
+        <div class="fieldlab">Notes</div>
+        <textarea id="d-notes" placeholder="Anything worth remembering…">${esc(f.notes)}</textarea>
+
+        ${f.custom?`<div class="del" id="d-del">Delete this custom pin</div>`:""}
+      </div>
+    </div>`;
+
+  document.getElementById("d-close").onclick=()=>{ renderList(); setSheet("list"); };
+
+  // name (debounced save)
+  const nameEl=document.getElementById("d-name");
+  nameEl.addEventListener("input",debounce(()=>{
+    const v=nameEl.value.trim();
+    patchEntry(id,{userName:v||null});
+    if(f.groupId){ // keep group members named together
+      chainMembers(f.groupId).forEach(mm=>{ if(mm.id!==id) patchEntry(mm.id,{userName:v||null}); });
+    }
+    softRefresh();
+  },350));
+
+  // status
+  document.querySelectorAll("#seg-status button").forEach(b=>b.onclick=()=>{
+    patchEntry(id,{status:b.dataset.v}); openDetail(id); softRefresh();
+  });
+  // water
+  document.querySelectorAll("#seg-water button").forEach(b=>b.onclick=()=>{
+    patchEntry(id,{water:b.dataset.v}); openDetail(id); softRefresh();
+  });
+  // notes
+  const notesEl=document.getElementById("d-notes");
+  notesEl.addEventListener("input",debounce(()=>{ patchEntry(id,{notes:notesEl.value}); softRefresh(); },350));
+
+  // group actions
+  const gBtn=document.getElementById("d-group");
+  if(gBtn) gBtn.onclick=()=>doGroup(id);
+  const ugBtn=document.getElementById("d-ungroup");
+  if(ugBtn) ugBtn.onclick=()=>{ chainMembers(f.groupId).forEach(mm=>patchEntry(mm.id,{groupId:null})); toast("Ungrouped"); openDetail(id); softRefresh(); };
+
+  const del=document.getElementById("d-del");
+  if(del) del.onclick=()=>{ ST.custom=ST.custom.filter(c=>c.id!==id); saveState(); toast("Deleted"); renderList(); setSheet("list"); softRefresh(); };
+}
+
+function chainMembers(gid){ return allFountains().filter(f=>f.groupId===gid); }
+
+function doGroup(id){
+  const members=chainFrom(id);
+  if(members.length<2){ toast("No other fountains within "+SWEEP+" m"); return; }
+  const f=getF(id);
+  const suggested=displayName(f)||"";
+  const name=prompt(`Group these ${members.length} fountains under one name:`, suggested);
+  if(name===null) return;
+  const gid=newGroupId();
+  members.forEach(mm=>patchEntry(mm.id,{groupId:gid, userName:name.trim()||mm.userName||null,
+    status: mm.status==="rejected"?mm.status:"confirmed"}));
+  toast(`Grouped ${members.length} fountains`);
+  openDetail(id); softRefresh();
+}
+
+/* ============================ add custom pin ============================ */
+let armed=false;
+const addBtn=document.getElementById("btn-add");
+addBtn.onclick=()=>{
+  armed=!armed;
+  addBtn.classList.toggle("arm",armed);
+  addBtn.querySelector("svg").innerHTML= armed
+    ? '<path d="M6 6l12 12M6 18L18 6"/>' : '<path d="M12 5v14M5 12h14"/>';
+  toast(armed?"Tap the map to place a fountain":"Cancelled");
+};
+map.on("click",e=>{
+  if(!armed) return;
+  armed=false; addBtn.classList.remove("arm");
+  addBtn.querySelector("svg").innerHTML='<path d="M12 5v14M5 12h14"/>';
+  const id="custom_"+Date.now().toString(36);
+  ST.custom.push({id,lat:+e.latlng.lat.toFixed(6),lon:+e.latlng.lng.toFixed(6),
+    name:null,status:"confirmed",water:"unknown",notes:"",groupId:null});
+  saveState(); softRefresh(); openDetail(id);
+  toast("Fountain added — name it below");
+});
+
+/* ============================ menu / export / import ============================ */
+document.getElementById("btn-menu").onclick=()=>{ renderMenu(); setSheet("menu"); };
+function renderMenu(){
+  const a=allFountains();
+  const conf=a.filter(f=>f.status==="confirmed").length;
+  content.innerHTML=`
+    <div class="sheet-head"><div class="ttl">Menu</div>
+      <button class="iconbtn" id="m-close"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
+    <div class="sheet-body menu-list">
+      <button id="m-geojson"><svg viewBox="0 0 24 24"><path d="M12 3l7 4v10l-7 4-7-4V7z"/><path d="M12 3v18"/></svg>
+        <div><div>Export validated GeoJSON</div><div class="sub">${conf} confirmed fountains</div></div></button>
+      <button id="m-state"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/></svg>
+        <div><div>Export progress (backup)</div><div class="sub">save all your edits as JSON</div></div></button>
+      <button id="m-import"><svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <div><div>Import progress</div><div class="sub">restore from a backup file</div></div></button>
+      <button id="m-fit"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
+        <div><div>Fit all fountains</div><div class="sub">zoom map to everything</div></div></button>
+    </div>`;
+  document.getElementById("m-close").onclick=()=>{ renderList(); setSheet("list"); };
+  document.getElementById("m-geojson").onclick=exportGeoJSON;
+  document.getElementById("m-state").onclick=exportState;
+  document.getElementById("m-import").onclick=()=>document.getElementById("importfile").click();
+  document.getElementById("m-fit").onclick=()=>{ fitAll(); toast("Fitted"); };
+}
+function download(name,text,type){
+  const b=new Blob([text],{type}); const u=URL.createObjectURL(b);
+  const a=document.createElement("a"); a.href=u; a.download=name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(u),1500);
+}
+function exportGeoJSON(){
+  const feats=allFountains().filter(f=>f.status==="confirmed").map(f=>({
+    type:"Feature",
+    geometry:{type:"Point",coordinates:[f.lon,f.lat]},
+    properties:{
+      name:displayName(f)||null, status:f.status, water:f.water,
+      notes:f.notes||null, group:f.groupId||null,
+      source:f.custom?"custom":f.id, osm_name:f.osmName||null
+    }
+  }));
+  download("zagreb-fontane-validated.geojson",
+    JSON.stringify({type:"FeatureCollection",features:feats},null,2),"application/geo+json");
+  toast(`Exported ${feats.length} confirmed`);
+}
+function exportState(){
+  download("zagreb-fontane-progress.json",JSON.stringify(ST,null,2),"application/json");
+  toast("Backup exported");
+}
+document.getElementById("importfile").addEventListener("change",ev=>{
+  const file=ev.target.files[0]; if(!file) return;
+  const r=new FileReader();
+  r.onload=()=>{ try{
+      const s=JSON.parse(r.result);
+      if(s.version===1&&s.entries){ ST=s; saveState(); softRefresh(); renderMenu(); toast("Progress imported"); }
+      else toast("Not a valid backup file");
+    }catch(e){ toast("Couldn't read that file"); } };
+  r.readAsText(file); ev.target.value="";
+});
+
+/* ============================ util ============================ */
+function esc(s){ return (s==null?"":String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function debounce(fn,ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a),ms); }; }
+let toastT;
+function toast(msg){ const t=document.getElementById("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("show"),2200); }
+function fitAll(){ const b=L.latLngBounds(allFountains().map(f=>[f.lat,f.lon])); map.fitBounds(b.pad(0.08)); }
+
+/* soft refresh: stats, chips, markers, current sheet view without losing scroll where possible */
+function softRefresh(){
+  renderStats(); renderChips(); rebuildMarkers();
+  if(sheetMode==="list") renderList();
+  else if(sheetMode==="peek") renderPeek();
+}
+
+/* ============================ init ============================ */
+renderStats(); renderChips(); syncStatsActive(); rebuildMarkers(); renderPeek();
+</script>
+</body>
+</html>
