@@ -288,6 +288,7 @@ function rebuildMarkers(){
     const m=L.marker([f.lat,f.lon],{icon:markerIcon(f)});
     m.bindPopup(()=>popupHTML(getF(f.id)),{closeButton:true,autoPanPadding:[24,90]});
     m.on("popupopen",()=>attachPopupHandlers(f.id));
+    m.on("popupclose",()=>setTimeout(()=>{ if(!map._popup) rebuildMarkers(); },30));
     markers[f.id]=m; cluster.addLayer(m);
   });
 }
@@ -414,8 +415,9 @@ function attachPopupHandlers(id){
     const el=document.querySelector(".leaflet-popup"); if(!el)return;
     el.querySelectorAll(".pop-water button").forEach(b=>b.onclick=()=>{
       setWater(id,b.dataset.w);
-      const m=markers[id]; if(m){ m.setIcon(markerIcon(getF(id))); m.setPopupContent(popupHTML(getF(id))); attachPopupHandlers(id); }
-      renderStats(); renderChips();
+      // toggle highlight in place — never refresh marker/popup here, or the popup closes
+      el.querySelectorAll(".pop-water button").forEach(x=>{ x.className=(x.dataset.w===b.dataset.w)?("on-"+b.dataset.w):""; });
+      renderChips();
     });
     const ta=el.querySelector(".pop-notes");
     if(ta)ta.oninput=()=>setNotes(id,ta.value);
